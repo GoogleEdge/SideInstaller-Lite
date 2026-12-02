@@ -1027,7 +1027,6 @@ final class LocationManager: ObservableObject {
         guard let data = try? JSONEncoder().encode(savedPlaces) else { return }
         UserDefaults.standard.set(data, forKey: Self.savedPlacesKey)
         // Siri's "Spoof my location to …" phrases name the saved places.
-        SideInstallerShortcuts.updateAppShortcutParameters()
     }
 
     // MARK: Routes

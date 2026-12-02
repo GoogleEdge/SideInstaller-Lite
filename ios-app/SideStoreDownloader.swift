@@ -729,6 +729,19 @@ enum SideStoreDownloader {
         let etag: String?
     }
 
+    // Stable combined package published by the LiveContainer maintainers.
+    static let recoveryAssetURL = URL(string:
+        "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa")!
+
+    static func downloadOfficialRecoveryBundle(log: @escaping (String) -> Void) async throws -> URL {
+        let asset = try await fetch(recoveryAssetURL, named: "LiveContainer+SideStore.ipa", from: .stable, log: log)
+        guard IPALibrary.knownSource(ofIPAAt: asset.file) == .liveContainer else {
+            try? FileManager.default.removeItem(at: asset.file)
+            throw EngineError.message("官方发布文件中没有找到合并版 SideStore 组件。")
+        }
+        return asset.file
+    }
+
     /// Returns the local path of the downloaded IPA. `log` receives progress.
     /// A build listed in an AltStore source comes in the newest version that
     /// runs on iOS `os`: this iPhone's, or for Side by Side, theirs.

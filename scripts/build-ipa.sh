@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the unsigned SideInstaller IPA from this checkout, as the
-# release-sideinstaller workflow does on GitHub: the Rust library, an Xcode
+# build-unsigned workflow does on GitHub: the Rust library, an Xcode
 # project generated from project.yml, a Release build with signing off, and the
 # app zipped into Payload/.
 #
@@ -17,9 +17,7 @@
 # Config, all overridable by env:
 #   VERSION        CFBundleShortVersionString, e.g. 1.6.0 (default: project.yml's)
 #   BUILD_NUMBER   CFBundleVersion (default: project.yml's)
-#   BUNDLE_ID      bundle id of the app; the extension keeps its suffix, e.g.
-#                  .LiveActivity (default: com.frizzlem.sideinstaller, the
-#                  published one)
+#   BUNDLE_ID      installer bundle ID (default: com.googleedge.sideinstallerlite)
 #   OUTPUT         path of the IPA (default: build/SideInstaller.ipa)
 #   DERIVED_DATA   Xcode build folder (default: build/DerivedData)
 #   REBUILD_RUST   1 = rebuild SideInstallerFFI.xcframework even when one is
@@ -34,7 +32,7 @@ trap 'rc=$?; [ "$rc" = 0 ] || echo "error: build-ipa.sh stopped (exit $rc) at: $
 if [ "${RUNNER_DEBUG:-}" = 1 ]; then set -x; fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUNDLE_ID="${BUNDLE_ID:-com.frizzlem.sideinstaller}"
+BUNDLE_ID="${BUNDLE_ID:-com.googleedge.sideinstallerlite}"
 OUTPUT="${OUTPUT:-$ROOT/build/SideInstaller.ipa}"
 DERIVED_DATA="${DERIVED_DATA:-$ROOT/build/DerivedData}"
 REBUILD_RUST="${REBUILD_RUST:-0}"
@@ -123,16 +121,11 @@ version="$(plist CFBundleShortVersionString "$app/Info.plist")"
 if [ -n "$VERSION" ] && [ "$version" != "$VERSION" ]; then
   die "the built app's version is $version, not $VERSION"
 fi
-exts=0
-for ext in "$app"/PlugIns/*.appex "$app"/Extensions/*.appex; do
-  [ -d "$ext" ] || continue
-  exts=$((exts + 1))
-  eid="$(plist CFBundleIdentifier "$ext/Info.plist")"
-  case "$eid" in "$BUNDLE_ID".*) ;; *) die "$(basename "$ext") has bundle id $eid, outside $BUNDLE_ID" ;; esac
-  ever="$(plist CFBundleShortVersionString "$ext/Info.plist")"
-  [ "$ever" = "$version" ] || die "$(basename "$ext") has version $ever, the app $version"
-done
-[ "$exts" -gt 0 ] || die "no app extension in the built app (the Live Activity is missing)"
+# A personal build must contain no entitlements signed by the CI runner
+# and no distributed provisioning profiles.
+if find "$app" -name _CodeSignature -o -name embedded.mobileprovision | grep -q .; then
+  die "unexpected code signature or provisioning profile in the built app"
+fi
 
 # --- IPA ----------------------------------------------------------------------
 stage="$(mktemp -d)"

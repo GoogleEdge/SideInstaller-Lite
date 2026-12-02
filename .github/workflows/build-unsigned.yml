@@ -1,0 +1,48 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-unsigned.yml'
+      - 'build-rust.sh'
+      - 'ios-app/**'
+      - 'project.yml'
+      - 'rust-core/**'
+      - 'scripts/build-ipa.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          rustup target add aarch64-apple-ios
+          xcodebuild -version
+
+      - name: Build the unsigned IPA
+        env:
+          OUTPUT: ${{ runner.temp }}/ipa/SideInstaller-Lite.ipa
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+        run: bash scripts/build-ipa.sh
+
+      - name: Upload the personal build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SideInstaller-Lite-unsigned
+          path: ${{ runner.temp }}/ipa/SideInstaller-Lite.ipa
+          if-no-files-found: error
+          retention-days: 14

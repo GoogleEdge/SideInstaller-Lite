@@ -261,10 +261,8 @@ final class Engine {
     /// The same number as text, for UI copy.
     static var minimumOSText: String { "\(minimumOSMajorVersion)" }
 
-    /// Minimum iOS for everything after pairing. The RSD tunnel needs iOS 17+
-    /// (CoreDeviceProxy); the UI needs 18.
-    static let minimumTunnelOSMajorVersion = 18
-    static var minimumTunnelOSText: String { "\(minimumTunnelOSMajorVersion)" }
+    /// Minimum system version is defined by the deployment target.
+    static let minimumTunnelOSText = "17.4"
 
     /// True when this iPhone can pair with itself, so no computer-made pairing
     /// file is needed. Static so non-isolated code can read it.
@@ -275,32 +273,6 @@ final class Engine {
     }
 
     var canSelfPair: Bool { Engine.deviceCanSelfPair }
-
-    /// True below iOS 27 on hardware that can update to it, where updating
-    /// makes the computer-made pairing file unnecessary. iOS 27 runs on the
-    /// same iPhones as iOS 26 (iPhone 11 and SE 2nd generation on); iPadOS 27
-    /// drops the A12/A12X iPads (8th generation iPad, mini 5, Air 3, the 2018
-    /// iPad Pros) but keeps the 2020 A12Z iPad Pros.
-    static var canUpdateToSelfPairingOS: Bool {
-        guard !deviceCanSelfPair else { return false }
-        let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
-            ?? ProblemReport.sysctlString("hw.machine")
-        return model.map(supportsSelfPairingOS) ?? false
-    }
-
-    /// Whether a hardware model, e.g. "iPhone12,8", is on the iOS/iPadOS 27 list.
-    static func supportsSelfPairingOS(model: String) -> Bool {
-        let family = model.prefix { $0.isLetter }
-        let numbers = model.dropFirst(family.count).split(separator: ",").compactMap { Int($0) }
-        guard numbers.count == 2 else { return false }
-        let (major, minor) = (numbers[0], numbers[1])
-        switch family {
-        case "iPhone": return major >= 12               // iPhone12,1 = iPhone 11
-        case "iPad": return major >= 12                 // iPad12,1 = iPad (9th generation)
-            || (major == 8 && minor >= 9)               // iPad8,9–8,12 = 2020 iPad Pros
-        default: return false
-        }
-    }
 
     /// Whether Developer Mode is on, from the `security.mac.amfi.developer_mode_status`
     /// sysctl AMFI publishes; nil when this iOS won't let the app read it.
@@ -337,13 +309,8 @@ final class Engine {
     /// ("lockdownd refuses it").
     static var canMintLockdownRecord: Bool { lockdownWorksOverLoopback }
 
-    /// False when iOS is too old for the install tunnel, even with an imported
-    /// pairing file.
-    var osSupported: Bool {
-        ProcessInfo.processInfo.isOperatingSystemAtLeast(
-            OperatingSystemVersion(majorVersion: Engine.minimumTunnelOSMajorVersion,
-                                   minorVersion: 0, patchVersion: 0))
-    }
+    /// Retained for the legacy UI. The deployment target is the minimum OS.
+    var osSupported: Bool { true }
 
     /// True when there's a pairing file on disk to connect with.
     var hasPairingFile: Bool {
@@ -375,6 +342,8 @@ final class Engine {
     /// Per-step status, behind the checklist and progress bar.
     var stepStates: [Step: StepState] = Dictionary(
         uniqueKeysWithValues: Step.allCases.map { ($0, .pending) })
+
+    private(set) var recoveryDownloadProgress: Double?
 
     /// Install percentage (0…1) streamed from installation_proxy.
     var installProgress: Double = 0
@@ -560,10 +529,6 @@ final class Engine {
         startStatusMonitor()
         // Refresh the anisette server picker from the live community list.
         loadAnisetteServers()
-        // Reflect an IPA imported in an earlier run.
-        showCustomImport(IPALibrary.customImport()?.url)
-        // A Madeira CI build from before Madeira had channels is its nightly.
-        IPALibrary.moveMadeiraCIBuildsToNightly()
         // What's installed may have changed while the app was away.
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -2199,7 +2164,8 @@ final class Engine {
     // MARK: Step 7 — install over AFC + installation_proxy
 
     @MainActor
-    private func install(prestaged: DeviceConnection.PrestagedBundle? = nil) async throws {
+    private func install(prestaged: DeviceConnection.PrestagedBundle? = nil,
+                         checkRecoveryIdentity: Bool = false) async throws {
         guard let bundle = signedAppPath else { throw EngineError.message(L("No signed bundle to install.")) }
         setStep(.install, .active)
         installProgress = 0
@@ -2210,9 +2176,16 @@ final class Engine {
             // `isConnected` doesn't detect it, so reconnect first. Mobile Data
             // Mode reuses the tunnel it kept while that still answers.
             log("Refreshing device link before install (tunnel was idle during sign-in/download/sign) …")
-            try await openDeviceLink { try self.connection.connect(deviceIP: ip, pairingFilePath: path) }
+            if checkRecoveryIdentity {
+                try await onDeviceQueue {
+                    try self.connection.connect(deviceIP: ip, pairingFilePath: path, allowLockdownMinting: false)
+                }
+            } else {
+                try await openDeviceLink { try self.connection.connect(deviceIP: ip, pairingFilePath: path) }
+            }
             try await onDeviceQueue {
                 guard self.connection.isConnected else { throw EngineError.message(L("Device link dropped — reconnect.")) }
+                if checkRecoveryIdentity { try self.verifyRecoveryIdentity(bundle: bundle) }
                 self.log("Installing signed bundle via AFC + installation_proxy …")
                 try self.connection.installSignedApp(bundlePath: bundle, prestaged: prestaged)
                 self.log("Install request completed.")
@@ -4219,6 +4192,183 @@ final class Engine {
     /// Run a closure on the main queue (for observed state changed off-thread).
     func setMain(_ work: @escaping () -> Void) {
         if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+    }
+}
+
+
+// MARK: - Local recovery
+
+extension Engine {
+    @MainActor
+    func importRecoveryPairing(_ url: URL) async throws {
+        guard ["mobiledevicepairing", "plist"].contains(url.pathExtension.lowercased()) else {
+            throw EngineError.message("请选择 .mobiledevicepairing 或 .plist 配对文件。")
+        }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        let maxSize = 1 << 20
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let data = try input.read(upToCount: maxSize + 1) ?? Data()
+        let kind = PairingFileKind.of(data: data)
+        guard data.count <= maxSize, kind.hasLockdown else {
+            throw EngineError.message("文件无效，或缺少本地 lockdown 配对记录。")
+        }
+        guard let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            throw EngineError.message("无法读取配对文件。")
+        }
+        let local = try PropertyListSerialization.data(
+            fromPropertyList: plist.filter { !SideStorePairingHandoff.remoteKeys.contains($0.key) },
+            format: .xml, options: 0
+        )
+        let candidate = PrivateStore.pairingFile.deletingLastPathComponent()
+            .appendingPathComponent(UUID().uuidString + ".plist")
+        try local.write(to: candidate, options: [.atomic, .completeFileProtection])
+        defer { try? FileManager.default.removeItem(at: candidate) }
+
+        let device = try await checkRecoveryPairing(at: candidate.path, expectedUDID: kind.udid)
+        let records = try SideStorePairingHandoff.split(local, udid: device.udid)
+        guard let localRecord = records.lockdown else {
+            throw EngineError.message("配对记录不完整，缺少：" + records.missingLockdownKeys.joined(separator: "、"))
+        }
+        try localRecord.write(to: PrivateStore.pairingFile, options: [.atomic, .completeFileProtection])
+        CompositePairingFile.invalidateMerged()
+        pairingFilePath = PrivateStore.pairingFile.path
+        importedPairingName = url.lastPathComponent
+        UserDefaults.standard.set(url.lastPathComponent, forKey: Self.importedPairingNameKey)
+    }
+
+    @MainActor
+    private func checkRecoveryPairing(at path: String, expectedUDID: String?) async throws -> ConnectedDevice {
+        await settleNetworkStatus()
+        guard vpnConnected, deviceIPIsUsable() else {
+            throw EngineError.message("请先在 LocalDevVPN 中连接本机 VPN，再返回重试。")
+        }
+        guard await LocalNetworkAuthorization().request(timeout: 8) else {
+            throw EngineError.message("无法访问本地网络。请在系统设置中允许本 App 使用本地网络，再重试。")
+        }
+        let ip = deviceHost
+        return try await onDeviceQueue {
+            self.connection.disconnect()
+            do {
+                try self.connection.connect(deviceIP: ip, pairingFilePath: path, allowLockdownMinting: false)
+                let values = try self.connection.deviceInfo()
+                let udid = values.first { $0.0 == "UniqueDeviceID" }?.1
+                let name = values.first { $0.0 == "DeviceName" }?.1
+                guard let udid, !udid.isEmpty else {
+                    throw EngineError.message("设备未返回 UDID，无法确认配对文件归属。")
+                }
+                if let expectedUDID, expectedUDID.caseInsensitiveCompare(udid) != .orderedSame {
+                    throw EngineError.message("该配对文件属于另一台设备。")
+                }
+                return ConnectedDevice(summary: name ?? "iPad", udid: udid, name: name)
+            } catch let error as EngineError {
+                self.connection.disconnect()
+                throw error
+            } catch {
+                self.connection.disconnect()
+                throw EngineError.message("本机拒绝了配对连接。请确认文件来自这台设备、配对仍有效且本机 VPN 已连接。系统也可能已关闭旧式本机配对通道。")
+            }
+        }
+    }
+
+    @MainActor
+    func signInForRecovery(appleID: String, password: String) async throws {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            signQueue.async {
+                if let session = self.signSession {
+                    si_sign_session_free(session)
+                    self.signSession = nil
+                }
+                continuation.resume()
+            }
+        }
+        signingTeamID = nil
+        AccountStore.shared.save(appleID: appleID, password: password)
+        try await signIn(updatingChecklist: false)
+    }
+
+    @MainActor
+    func installRecoveryBundle() async throws {
+        resetRun()
+        installSource = .liveContainer
+        releaseChannel = .stable
+        let file = PrivateStore.pairingFile
+        let kind = PairingFileKind.of(path: file.path)
+        guard importedPairingName != nil, kind.hasLockdown, !kind.hasRemotePairing else {
+            throw EngineError.message("请先导入并验证本机配对文件。")
+        }
+        guard signSession != nil else {
+            throw EngineError.message("请先登录用于原签名的 Apple ID。")
+        }
+        pairingFilePath = file.path
+        isRunning = true
+        defer {
+            isRunning = false
+            stopBackgroundWork()
+        }
+        do {
+            setStep(.connect, .active)
+            let device = try await checkRecoveryPairing(at: file.path, expectedUDID: kind.udid)
+            deviceUDID = device.udid
+            deviceName = device.name
+            setStep(.connect, .done)
+            setStep(.download, .active)
+            recoveryDownloadProgress = nil
+            let ipa = try await SideStoreDownloader.$reportProgress.withValue({ [weak self] progress in
+                Task { @MainActor in self?.recoveryDownloadProgress = progress }
+            }) {
+                try await SideStoreDownloader.downloadOfficialRecoveryBundle(log: log)
+            }
+            defer { try? FileManager.default.removeItem(at: ipa) }
+            adopt(ipa, source: .liveContainer, channel: .stable)
+            setStep(.download, .done)
+            try await signApp()
+            defer {
+                if let signedAppPath { Self.discardSignedBundle(at: signedAppPath) }
+                signedAppPath = nil
+            }
+            try await install(checkRecoveryIdentity: true)
+            setStep(.writePairing, .active)
+            do {
+                _ = try await checkRecoveryPairing(at: file.path, expectedUDID: device.udid)
+                try await writePairing(prepared: PreparedPairing(placement: file.path, writtenInto: nil))
+            } catch {
+                throw EngineError.message("合并版已安装，但配对文件交接失败。" + error.localizedDescription)
+            }
+            finishSuccess()
+        } catch {
+            failActiveStep(to: .failed)
+            throw error
+        }
+    }
+
+    /// Runs on the device queue just before uploading the replacement.
+    private func verifyRecoveryIdentity(bundle: String) throws {
+        let url = URL(fileURLWithPath: bundle, isDirectory: true)
+        guard let id = bundlePlist(at: bundle)?["CFBundleIdentifier"] as? String,
+              let base = InstallSource.liveContainer.pairingBundleIDBase,
+              id == base || id.hasPrefix(base + "."),
+              let data = try? Data(contentsOf: url.appendingPathComponent("embedded.mobileprovision")),
+              let profile = ProvisioningProfile(data: data), profile.bundleIdentifier == id else {
+            throw EngineError.message("无法确认已签名合并版的应用身份，安装已停止。")
+        }
+        let installed = try connection.installedAppPlists().filter { app in
+            guard let bundleID = app["CFBundleIdentifier"] as? String else { return false }
+            return bundleID == base || bundleID.hasPrefix(base + ".")
+        }
+        if installed.isEmpty {
+            let exactInstalled = try connection.isInstalled(bundleID: id)
+            guard !exactInstalled else {
+                throw EngineError.message("无法读取已装合并版的签名身份，安装已停止。")
+            }
+            return
+        }
+        guard let old = installed.first(where: { ($0["CFBundleIdentifier"] as? String) == id }),
+              let entitlements = old["Entitlements"] as? [String: Any],
+              (entitlements["application-identifier"] as? String) == profile.applicationIdentifier else {
+            throw EngineError.message("签名团队或 Bundle ID 与已装 LiveContainer 不一致。请用原签名账号和团队重试。")
+        }
     }
 }
 
