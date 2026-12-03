@@ -157,25 +157,12 @@ final class KeepAlive: NSObject {
             })
         }
 
-        // Deprecated in iOS 27 for the two below, and maybe still sent there:
-        // both are handled, and whichever comes second finds nothing to do.
         observe(AVAudioSession.interruptionNotification) { me, note in
             let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             switch type.flatMap(AVAudioSession.InterruptionType.init) {
             case .began: me.interruptionBegan()
             case .ended: me.interruptionEnded()
             default: break
-            }
-        }
-        if #available(iOS 27.0, *) {
-            // While it plays, this app never deactivates the session itself.
-            observe(AVAudioSession.didBecomeInactiveNotification) { me, note in
-                let context = note.userInfo?[AVAudioSession.deactivationContextKey]
-                    as? AVAudioSession.DeactivationContext
-                if context?.source != .app { me.interruptionBegan() }
-            }
-            observe(AVAudioSession.resumptionRecommendationNotification) { me, _ in
-                me.interruptionEnded()
             }
         }
         // AirPods connecting, headphones unplugged, CarPlay.

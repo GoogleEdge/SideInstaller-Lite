@@ -19,8 +19,8 @@
 
 ## 构建自己使用的未签名 IPA
 
-在自己的 fork 中启用 Actions。打开 **Actions → Build unsigned IPA → Run workflow**，然后从该次运行的 **Artifacts → SideInstaller-Lite-unsigned** 下载。工作流使用 GitHub 的 Xcode 27 runner，无需配置签名证书、密码、描述文件或 Secrets。
+在自己的 fork 中启用 Actions。打开 **Actions → Build unsigned IPA → Run workflow**，然后从该次运行的 **Artifacts → SideInstaller-Lite-unsigned** 下载。工作流使用 GitHub 的 macos-26 runner，无需配置签名证书、密码、描述文件或 Secrets。
 
-本地构建需要 Xcode 27.1 SDK、XcodeGen 和 Rust，运行 `bash scripts/build-ipa.sh`。Xcode SDK 属于构建环境，设备部署目标仍为 17.4。下载地址集中在 `ios-app/SideStoreDownloader.swift` 的 `recoveryAssetURL`。
+本地构建需要 Xcode 26 和 iOS 26 SDK、XcodeGen 和 Rust，运行 `bash scripts/build-ipa.sh`。Xcode SDK 属于构建环境，设备部署目标仍为 17.4。下载地址集中在 `ios-app/SideStoreDownloader.swift` 的 `recoveryAssetURL`。
 
 此改版替换了原启动入口、前台安装流程和发布工作流。保留上游 Apple ID 登录、设备连接、签名、安装与配置交接实现。许可见 [LICENSE.md](LICENSE.md)。
