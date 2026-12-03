@@ -33,6 +33,44 @@ jobs:
           rustup target add aarch64-apple-ios
           xcodebuild -version
 
+      - name: Identify the compiler toolchain
+        id: toolchain
+        run: |
+          fingerprint="$( { xcodebuild -version; rustc --version; } | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Rust library
+        id: ffi-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: SideInstallerFFI.xcframework
+          key: ffi-ios-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust-core/**', 'build-rust.sh') }}
+
+      - name: Cache Cargo dependencies and build files
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            rust-core/target
+          key: cargo-ios-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('rust-core/Cargo.lock') }}
+          restore-keys: cargo-ios-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-
+
+      - name: Compile the Rust library
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
+        env:
+          SIMULATOR: '0'
+        run: bash build-rust.sh
+
+      - name: Save the Rust library
+        if: steps.ffi-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: SideInstallerFFI.xcframework
+          key: ${{ steps.ffi-cache.outputs.cache-primary-key }}
+
       - name: Build the unsigned IPA
         env:
           OUTPUT: ${{ runner.temp }}/ipa/SideInstaller-Lite.ipa
