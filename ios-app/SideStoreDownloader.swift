@@ -729,9 +729,9 @@ enum SideStoreDownloader {
         let etag: String?
     }
 
-    // Stable combined package published by the LiveContainer maintainers.
+    // The maintainers recommend their official nightly over the older stable build.
     static let recoveryAssetURL = URL(string:
-        "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa")!
+        "https://github.com/LiveContainer/LiveContainer/releases/download/nightly/LiveContainer%2BSideStore.ipa")!
 
     static func downloadOfficialRecoveryBundle() async throws -> URL {
         var request = URLRequest(url: recoveryAssetURL, cachePolicy: .reloadIgnoringLocalCacheData,

@@ -11,6 +11,10 @@
 
 该流程使用已存在的经典 lockdown 配对记录。iPadOS 26.4 起系统会拒绝旧式记录通过本机 VPN 连接。导入入口仍可打开，连接验证失败时会明确报错。
 
+### 内置 SideStore 登录
+
+安装目标是 LiveContainer 官方推荐的 Nightly 合并包。首次登录若闪退，在内置 SideStore 的 Settings → User Customizations 关闭 On-Device Anisette，再通过 Anisette Servers 选 SideStore (New) 重试。开发者磁盘映像（DDI）的检查属于调试和 JIT 诊断，排查登录时先看 Anisette 和网络。
+
 ### 已有应用的数据
 
 合并版的宿主是 LiveContainer，原始 Bundle ID 为 `com.kdt.livecontainer`。独立 SideStore 的原始 Bundle ID 是 `com.SideStore.SideStore`。如果设备上已有 LiveContainer，只有签名产物的 Bundle ID 和完整 `application-identifier` 与现有安装一致才会尝试原位安装。应用不会先卸载旧应用。

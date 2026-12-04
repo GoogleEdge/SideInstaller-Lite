@@ -81,6 +81,7 @@ struct RecoveryView: View {
                         Label("合并版已安装", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                         Text("如系统提示，请在「设置 → 通用 → VPN 与设备管理」信任开发者后启动。")
+                        Text("如果内置 SideStore 登录时闪退，请在 Settings → User Customizations 关闭 On-Device Anisette。")
                         Link("合并版首次设置", destination: URL(string: "https://livecontainer.github.io/docs/installation/lc_sidestore")!)
                     }
                 } header: {

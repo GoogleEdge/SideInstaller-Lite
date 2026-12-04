@@ -4291,7 +4291,7 @@ extension Engine {
     func installRecoveryBundle() async throws {
         resetRun()
         installSource = .liveContainer
-        releaseChannel = .stable
+        releaseChannel = .nightly
         let file = PrivateStore.pairingFile
         let kind = PairingFileKind.of(path: file.path)
         guard importedPairingName != nil, kind.hasLockdown, !kind.hasRemotePairing else {
@@ -4313,7 +4313,7 @@ extension Engine {
             setStep(.download, .active)
             let ipa = try await SideStoreDownloader.downloadOfficialRecoveryBundle()
             defer { try? FileManager.default.removeItem(at: ipa) }
-            adopt(ipa, source: .liveContainer, channel: .stable)
+            adopt(ipa, source: .liveContainer, channel: .nightly)
             setStep(.download, .done)
 
             defaults.set("连接本机", forKey: Self.recoveryCheckpointKey)
