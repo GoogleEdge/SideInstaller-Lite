@@ -343,8 +343,6 @@ final class Engine {
     var stepStates: [Step: StepState] = Dictionary(
         uniqueKeysWithValues: Step.allCases.map { ($0, .pending) })
 
-    private(set) var recoveryDownloadProgress: Double?
-
     /// Install percentage (0…1) streamed from installation_proxy.
     var installProgress: Double = 0
 
@@ -4199,6 +4197,8 @@ final class Engine {
 // MARK: - Local recovery
 
 extension Engine {
+    static let recoveryCheckpointKey = "recoveryInstallCheckpoint"
+
     @MainActor
     func importRecoveryPairing(_ url: URL) async throws {
         guard ["mobiledevicepairing", "plist"].contains(url.pathExtension.lowercased()) else {
@@ -4249,7 +4249,6 @@ extension Engine {
         }
         let ip = deviceHost
         return try await onDeviceQueue {
-            self.connection.disconnect()
             do {
                 try self.connection.connect(deviceIP: ip, pairingFilePath: path, allowLockdownMinting: false)
                 let values = try self.connection.deviceInfo()
@@ -4302,33 +4301,36 @@ extension Engine {
             throw EngineError.message("请先登录用于原签名的 Apple ID。")
         }
         pairingFilePath = file.path
+        let defaults = UserDefaults.standard
         isRunning = true
         defer {
+            defaults.removeObject(forKey: Self.recoveryCheckpointKey)
             isRunning = false
             stopBackgroundWork()
         }
         do {
+            defaults.set("下载官方合并版", forKey: Self.recoveryCheckpointKey)
+            setStep(.download, .active)
+            let ipa = try await SideStoreDownloader.downloadOfficialRecoveryBundle()
+            defer { try? FileManager.default.removeItem(at: ipa) }
+            adopt(ipa, source: .liveContainer, channel: .stable)
+            setStep(.download, .done)
+
+            defaults.set("连接本机", forKey: Self.recoveryCheckpointKey)
             setStep(.connect, .active)
             let device = try await checkRecoveryPairing(at: file.path, expectedUDID: kind.udid)
             deviceUDID = device.udid
             deviceName = device.name
             setStep(.connect, .done)
-            setStep(.download, .active)
-            recoveryDownloadProgress = nil
-            let ipa = try await SideStoreDownloader.$reportProgress.withValue({ [weak self] progress in
-                Task { @MainActor in self?.recoveryDownloadProgress = progress }
-            }) {
-                try await SideStoreDownloader.downloadOfficialRecoveryBundle(log: log)
-            }
-            defer { try? FileManager.default.removeItem(at: ipa) }
-            adopt(ipa, source: .liveContainer, channel: .stable)
-            setStep(.download, .done)
+            defaults.set("签名", forKey: Self.recoveryCheckpointKey)
             try await signApp()
             defer {
                 if let signedAppPath { Self.discardSignedBundle(at: signedAppPath) }
                 signedAppPath = nil
             }
+            defaults.set("安装", forKey: Self.recoveryCheckpointKey)
             try await install(checkRecoveryIdentity: true)
+            defaults.set("交接配对文件", forKey: Self.recoveryCheckpointKey)
             setStep(.writePairing, .active)
             do {
                 _ = try await checkRecoveryPairing(at: file.path, expectedUDID: device.udid)

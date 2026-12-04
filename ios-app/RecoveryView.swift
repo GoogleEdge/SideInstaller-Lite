@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct RecoveryView: View {
     @Environment(Engine.self) private var engine
+    @AppStorage(Engine.recoveryCheckpointKey) private var recoveryCheckpoint = ""
     @State private var choosingFile = false
     @State private var working = false
     @State private var appleID = ""
@@ -10,7 +11,7 @@ struct RecoveryView: View {
     @State private var signedIn = false
     @State private var error: String?
 
-    private let stages: [Step] = [.connect, .download, .sign, .install, .writePairing]
+    private let stages: [Step] = [.download, .connect, .sign, .install, .writePairing]
 
     var body: some View {
         NavigationStack {
@@ -62,14 +63,15 @@ struct RecoveryView: View {
                     .disabled(working || !signedIn || !engine.hasPairingFile)
 
                     if working { ProgressView() }
+                    if !working, !recoveryCheckpoint.isEmpty {
+                        Label("上次中断于：\(recoveryCheckpoint)", systemImage: "clock.arrow.circlepath")
+                            .foregroundStyle(.secondary)
+                    }
                     if engine.isRunning || engine.finished || error != nil {
                         ForEach(stages) { step in
                             if let state = engine.stepStates[step], state != .pending {
                                 Label(step.title(for: .liveContainer), systemImage: symbol(for: state))
                             }
-                        }
-                        if engine.stepStates[.download] == .active, let progress = engine.recoveryDownloadProgress {
-                            ProgressView(value: progress)
                         }
                         if engine.stepStates[.install] == .active, engine.installProgress > 0 {
                             ProgressView(value: engine.installProgress)

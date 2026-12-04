@@ -733,13 +733,30 @@ enum SideStoreDownloader {
     static let recoveryAssetURL = URL(string:
         "https://github.com/LiveContainer/LiveContainer/releases/latest/download/LiveContainer%2BSideStore.ipa")!
 
-    static func downloadOfficialRecoveryBundle(log: @escaping (String) -> Void) async throws -> URL {
-        let asset = try await fetch(recoveryAssetURL, named: "LiveContainer+SideStore.ipa", from: .stable, log: log)
-        guard IPALibrary.knownSource(ofIPAAt: asset.file) == .liveContainer else {
-            try? FileManager.default.removeItem(at: asset.file)
+    static func downloadOfficialRecoveryBundle() async throws -> URL {
+        var request = URLRequest(url: recoveryAssetURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 30)
+        request.setValue("SideInstaller Lite", forHTTPHeaderField: "User-Agent")
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 300
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (download, response) = try await session.download(for: request)
+        defer { try? FileManager.default.removeItem(at: download) }
+        guard let http = response as? HTTPURLResponse else { throw DownloadError.badURL }
+        guard http.statusCode == 200 else {
+            throw DownloadError.badStatus(status: http.statusCode, detail: nil, retryAfter: retryAfter(http))
+        }
+        guard IPALibrary.knownSource(ofIPAAt: download) == .liveContainer else {
             throw EngineError.message("官方发布文件中没有找到合并版 SideStore 组件。")
         }
-        return asset.file
+
+        let ipa = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LiveContainer-SideStore-\(UUID().uuidString).ipa")
+        try FileManager.default.moveItem(at: download, to: ipa)
+        return ipa
     }
 
     /// Returns the local path of the downloaded IPA. `log` receives progress.
