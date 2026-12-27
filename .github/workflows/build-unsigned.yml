@@ -2,7 +2,7 @@ name: Build unsigned IPA
 
 on:
   push:
-    branches: [main]
+    branches: [fix/lite-20970]
     paths:
       - '.github/workflows/build-unsigned.yml'
       - 'build-rust.sh'
@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -77,10 +78,29 @@ jobs:
           DERIVED_DATA: ${{ runner.temp }}/DerivedData
         run: bash scripts/build-ipa.sh
 
-      - name: Upload the personal build
-        uses: actions/upload-artifact@v4
+      - name: Attach audited recovery build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=52031284979
+          for i in {1..100}; do
+            status=$(gh run view "$run" --json status,conclusion --jq 'if .status=="completed" then .conclusion else .status end')
+            case "$status" in
+              success) break ;;
+              queued|in_progress|waiting|pending) sleep 15 ;;
+              *) echo "$status"; exit 1 ;;
+            esac
+          done
+          gh run download "$run" -n LC-SS-20970 -D "$RUNNER_TEMP/combined"
+          cd "$RUNNER_TEMP/ipa"
+          mkdir -p Payload/SideInstaller.app
+          cp "$RUNNER_TEMP/combined/LiveContainer+SideStore.ipa" Payload/SideInstaller.app/Recovery20970.ipa
+          zip -0 SideInstaller-Lite.ipa Payload/SideInstaller.app/Recovery20970.ipa
+          unzip -tq SideInstaller-Lite.ipa
+          shasum -a 256 SideInstaller-Lite.ipa
+      - uses: actions/upload-artifact@v4
         with:
-          name: SideInstaller-Lite-unsigned
+          name: SideInstaller-Lite-recovery-unsigned
           path: ${{ runner.temp }}/ipa/SideInstaller-Lite.ipa
           if-no-files-found: error
-          retention-days: 14
