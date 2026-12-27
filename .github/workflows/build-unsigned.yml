@@ -30,7 +30,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
+          command -v xcodegen >/dev/null || (brew fetch --retry xcodegen && brew install xcodegen)
           rustup target add aarch64-apple-ios
           xcodebuild -version
 
@@ -83,7 +83,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          run=52031284979
+          run=52031644797
           for i in {1..100}; do
             status=$(gh run view "$run" --json status,conclusion --jq 'if .status=="completed" then .conclusion else .status end')
             case "$status" in
