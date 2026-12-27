@@ -1,4 +1,4 @@
-name: Lite and LC+SS remote ADI repair
+name: Lite with SideStore client headers and sign-in diagnostics
 on:
   push:
     branches: [recovery/20970]
@@ -45,8 +45,8 @@ jobs:
         run: |
           set -eo pipefail
           cd ss/Dependencies/SideSign
-          git fetch origin refs/pull/13/head
-          test "$(git rev-parse FETCH_HEAD)" = 8f2154754f7b8f3d86ece34a1afb14be4ca63c62
+          git fetch origin refs/pull/15/head
+          test "$(git rev-parse FETCH_HEAD)" = 963bb456041407535948aed989185cce8c129073
           git diff 752d1ef602aa792a432ffa1e71646dc1ecf7363c FETCH_HEAD | git apply -3
           cd ../..
           python3 ../lite/scripts/patch-embedded-adi.py
@@ -119,7 +119,7 @@ jobs:
         shell: bash
       - uses: actions/upload-artifact@v4
         with:
-          name: LC-SS-ADI
+          name: LC-SS15
           path: lc/LiveContainer+SideStore.ipa
           if-no-files-found: error
   installer:
@@ -203,7 +203,7 @@ jobs:
           path: lite/build
       - uses: actions/download-artifact@v4
         with:
-          name: LC-SS-ADI
+          name: LC-SS15
           path: lc
       - working-directory: lite
         run: |
@@ -218,6 +218,6 @@ jobs:
           shasum -a 256 build/SideInstaller-Lite.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: SideInstaller-Lite-SS-ADI-unsigned
+          name: SideInstaller-Lite-SS15-unsigned
           path: lite/build/SideInstaller-Lite.ipa
           if-no-files-found: error
