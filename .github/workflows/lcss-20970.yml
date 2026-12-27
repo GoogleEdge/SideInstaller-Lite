@@ -1,22 +1,52 @@
-name: Inspect pinned refresh flow
+name: Pinned upstream comparison
 on:
   push:
     branches: [recovery/20970]
 permissions:
   contents: read
 jobs:
-  paths:
+  compare:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
-          repository: LiveContainer/SideStore
-          ref: 6c257acf15ef95a47759aaf4ff73819d5305d03a
-          submodules: true
+          fetch-depth: 0
           persist-credentials: false
       - run: |
-          git submodule status
-          git grep -inE 'install(provisioning)?_?profile|misagent|refreshappoperation|installProvisioning|heartbeat|startMinimuxer' -- '*.swift' | head -160
+          set -euo pipefail
+          mkdir report
+          export out="$PWD/report"
+          function compareTrees() {
+            git diff --no-ext-diff --no-renames --stat "$2" "$3" > "$out/$1.stat"
+            git diff --no-ext-diff --no-renames "$2" "$3" > "$out/$1.diff"
+            echo "$1 $(tail -1 "$out/$1.stat")"
+          }
+          git fetch -q https://github.com/FrizzleM/SideInstaller 8779c7efddfce40bdf2a0715df15296f3649058f
+          compareTrees lite-base a054474e478a8f7156868627a0e80262253796fe f257f5db997a173a9b4f3dc222a1c4bb67565e7b
+          cat report/lite-base.stat
+          compareTrees lite-current FETCH_HEAD f257f5db997a173a9b4f3dc222a1c4bb67565e7b
+          git clone -q --no-checkout https://github.com/LiveContainer/SideStore ss
+          cd ss
+          git checkout -q 6c257acf15ef95a47759aaf4ff73819d5305d03a
+          git fetch -q https://github.com/SideStore/SideStore a6cb0e7b5cbe8ab5feef2a357dc9a6bdd6ad5aa0
+          compareTrees ss-upstream FETCH_HEAD HEAD
+          git submodule update --init --depth=1
+          python3 ../scripts/patch-embedded-adi.py
+          git diff > "$out/ss-local.diff"
+          git diff --stat
+          git grep -nE 'installProvisioningProfile|misagent|heartbeat|HeartBeat' -- Dependencies/minimuxer || :
           cd Dependencies/minimuxer
-          git grep -nEi 'misagent|install_profile|heartbeat' -- '*.rs' | head -100
-          ls
+          git grep -inE 'installProvisioningProfile|misagent|heartbeat' -- '*.swift' '*.rs' | head -100 || :
+          cd ../SideSign
+          git fetch -q origin 963bb456041407535948aed989185cce8c129073
+          compareTrees sidesign HEAD FETCH_HEAD
+          cd ../../..
+          git clone -q --no-checkout https://github.com/LiveContainer/LiveContainer lc
+          cd lc
+          compareTrees lc-current 253799adc4e728aa5fa12920177de5d5b3d9cfdb 8db91242de6e8aba139bbb97dcd897dc7ea6294b
+          cat "$out/lc-current.stat" | tail -15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-review
+          path: report/
