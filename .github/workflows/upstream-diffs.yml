@@ -1,0 +1,68 @@
+name: Pinned upstream comparison
+on:
+  push:
+    branches: [audit/ss15-profile]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir report
+          export out="$PWD/report"
+          function compareTrees() {
+            git diff --no-ext-diff --binary --no-renames --stat "$2" "$3" > "$out/$1.stat"
+            git diff --no-ext-diff --binary --no-renames "$2" "$3" > "$out/$1.diff"
+            echo "$1 $(tail -1 "$out/$1.stat")"
+          }
+          git fetch -q https://github.com/FrizzleM/SideInstaller 8779c7efddfce40bdf2a0715df15296f3649058f
+          compareTrees lite-base a054474e478a8f7156868627a0e80262253796fe f257f5db997a173a9b4f3dc222a1c4bb67565e7b
+          compareTrees lite-fix f257f5db997a173a9b4f3dc222a1c4bb67565e7b acd828a77810023d5aed2db661fd814791c19c6d
+          git log --oneline a054474e478a8f7156868627a0e80262253796fe..acd828a77810023d5aed2db661fd814791c19c6d > report/history.txt
+          cp .github/workflows/lcss-20970.yml report/packaging.yml
+          cat report/lite-base.stat
+          compareTrees lite-current FETCH_HEAD f257f5db997a173a9b4f3dc222a1c4bb67565e7b
+          git clone -q --no-checkout https://github.com/LiveContainer/SideStore ss
+          cd ss
+          git checkout -q 6c257acf15ef95a47759aaf4ff73819d5305d03a
+          git fetch -q https://github.com/SideStore/SideStore a6cb0e7b5cbe8ab5feef2a357dc9a6bdd6ad5aa0
+          compareTrees ss-upstream FETCH_HEAD HEAD
+          cat "$out/ss-upstream.stat"
+          git diff FETCH_HEAD HEAD -- Dependencies > "$out/submodules.diff"
+          git submodule update --init --depth=1
+          python3 ../scripts/patch-embedded-adi.py
+          git diff > "$out/ss-local.diff"
+          git diff --stat
+          python3 ../scripts/patch-profile-receipt.py
+          cd Dependencies/minimuxer
+          git diff > "$out/minimuxer-local.diff"
+          git rev-parse HEAD > "$out/minimuxer.txt"
+          cd ../SideSign
+          git fetch -q origin 963bb456041407535948aed989185cce8c129073
+          compareTrees sidesign HEAD FETCH_HEAD
+          cd ../../..
+          git clone -q --no-checkout https://github.com/LiveContainer/LiveContainer lc
+          cd lc
+          compareTrees lc-current 253799adc4e728aa5fa12920177de5d5b3d9cfdb 8db91242de6e8aba139bbb97dcd897dc7ea6294b
+          git checkout -q 8db91242de6e8aba139bbb97dcd897dc7ea6294b
+          sed -i 's|^wget .*SideStore.ipa$|cp ../../ss/SideStore.ipa .|' .github/build_github.sh
+          sed -i -e '/^brew install ldid/d' -e '/^wget /d' -e '/^rm -r .zsign_cache/d' -e '/^find payloadlc/d' .github/build_github.sh
+          git diff > "$out/lc-packaging.diff"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/LiveContainer/dylibify/5daf713df9fb07724510490c88aa8e00061be14a/main.m > /tmp/original.m
+          sed 's/NSError \*error;/NSError *error = nil;/' /tmp/original.m >/tmp/patched.m
+          diff -u /tmp/original.m /tmp/patched.m > "$out/dylibify.diff" || test $? = 1
+          cat "$out/lc-current.stat"
+          cd "$out"
+          sha256sum * > ../checksums
+          mv ../checksums SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-review
+          path: report/
