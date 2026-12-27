@@ -846,6 +846,7 @@ impl AppleAccount {
     }
 
     async fn login_inner(&mut self, password: &str) -> Result<LoginState, Report> {
+        self.anisette_generator.require_current_mac_identity().await;
         let anisette_data = self
             .anisette_generator
             .get_anisette_data(self.grandslam_client.clone())
@@ -909,6 +910,13 @@ impl AppleAccount {
                 .context("Failed to send initial login request after the anisette resync")?;
         }
 
+        // FrizzleM/SideInstaller 6b5a152: retire refused ADI state only on an explicit
+        // initial environment mismatch. Return the error, never loop login here.
+        if response.get("Status").and_then(|v| v.as_dictionary())
+            .and_then(|s| s.get("ec")).and_then(|v| v.as_signed_integer()) == Some(-29004)
+        {
+            self.anisette_generator.refuse_identity().await;
+        }
         let response = response
             .check_grandslam_error()
             .context("GrandSlam error during initial login request")?;
