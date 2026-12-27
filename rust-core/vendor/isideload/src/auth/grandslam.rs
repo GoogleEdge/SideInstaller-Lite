@@ -275,7 +275,10 @@ impl GrandSlam {
             "User-Agent",
             HeaderValue::from_str(&client_info.user_agent)?,
         );
-        headers.insert("X-Xcode-Version", HeaderValue::from_static("14.2 (14C18)"));
+        // Backport nab138/isideload 476ca113 and d5c6e65d without clearing existing ADI state.
+        headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Xcode"));
+        headers.insert("X-Apple-I-Client-Bundle-Id", HeaderValue::from_static("com.apple.dt.Xcode"));
+        headers.insert("X-Xcode-Version", HeaderValue::from_static("27.0 (27A5218g)"));
         headers.insert(
             "X-Apple-App-Info",
             HeaderValue::from_static("com.apple.gs.xcode.auth"),
