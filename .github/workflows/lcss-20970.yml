@@ -64,7 +64,6 @@ jobs:
           make -B build 2>&1 > "$RUNNER_TEMP/xcode.log" || { tail -120 "$RUNNER_TEMP/xcode.log"; exit 1; }
           make fakesign
           make ipa
-        shell: bash
       - run: |
           cd lc
           export scheme=LiveContainer archive_path=archive
