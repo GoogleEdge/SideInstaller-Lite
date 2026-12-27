@@ -1195,6 +1195,10 @@ final class Engine {
             } catch let error as EngineError {
                 let failure = error.errorDescription ?? "sign-in failed"
 
+                if failure.contains("-29004") {
+                    signInStatus = "signed out"
+                    throw EngineError.message("Apple 登录环境不匹配（-29004，\(name)）。已停止自动轮试。可再点一次登录以重新检查 Anisette 缓存。若仍失败，请暂停尝试。")
+                }
                 // A cancelled 2FA prompt isn't the server's fault.
                 if ticket.twoFactorWasCancelled {
                     log("Two-factor verification cancelled — stopping.")
