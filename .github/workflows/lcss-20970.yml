@@ -1,0 +1,58 @@
+name: LC with embedded SideStore 20970
+on:
+  push:
+    branches: [fix/lite-20970]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  merge:
+    runs-on: macos-26-intel
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: LiveContainer/SideStore
+          ref: 6c257acf15ef95a47759aaf4ff73819d5305d03a
+          submodules: recursive
+          persist-credentials: false
+          path: ss
+      - uses: actions/checkout@v6
+        with:
+          repository: LiveContainer/LiveContainer
+          ref: 8db91242de6e8aba139bbb97dcd897dc7ea6294b
+          submodules: recursive
+          persist-credentials: false
+          path: lc
+      - run: |
+          ls /Applications | grep Xcode
+          x=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$x/Contents/Developer"
+          for tool in ldid xcbeautify wget; do command -v "$tool" || brew install "$tool"; done
+          cd ss/Dependencies/SideSign
+          git fetch origin refs/pull/13/head
+          test "$(git rev-parse FETCH_HEAD)" = 8f2154754f7b8f3d86ece34a1afb14be4ca63c62
+          git diff 752d1ef602aa792a432ffa1e71646dc1ecf7363c FETCH_HEAD | git apply -3
+          cd ../..
+          mkdir -p build/logs
+          make -B build 2>&1 | xcbeautify
+          make fakesign
+          make ipa
+        shell: bash
+      - run: |
+          cd lc
+          export scheme=LiveContainer archive_path=archive
+          xcodebuild archive -archivePath archive -scheme LiveContainer -sdk iphoneos -arch arm64 -configuration Release | xcbeautify
+          sed -i '' 's|^wget .*SideStore.ipa$|cp ../../ss/SideStore.ipa .|' .github/build_github.sh
+          grep 'cp ../../ss/SideStore.ipa' .github/build_github.sh
+          sed -i '' '/^brew install ldid/d' .github/build_github.sh
+          sh .github/build_github.sh
+          unzip -p LiveContainer+SideStore.ipa Payload/LiveContainer.app/Frameworks/SideStoreApp.framework/SideStore > /tmp/ssbin
+          grep -aFq X-Apple-Client-App-Name /tmp/ssbin
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LC-SS-20970
+          path: lc/LiveContainer+SideStore.ipa
+          if-no-files-found: error
