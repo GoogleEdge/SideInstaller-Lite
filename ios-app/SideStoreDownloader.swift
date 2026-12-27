@@ -734,6 +734,16 @@ enum SideStoreDownloader {
         "https://github.com/LiveContainer/LiveContainer/releases/download/nightly/LiveContainer%2BSideStore.ipa")!
 
     static func downloadOfficialRecoveryBundle() async throws -> URL {
+        // Recovery build only. Always copy the read-only embedded IPA before signing.
+        if let source = Bundle.main.url(forResource: "Recovery20970", withExtension: "ipa") {
+            guard IPALibrary.knownSource(ofIPAAt: source) == .liveContainer else {
+                throw EngineError.message("内置修复包缺少 SideStore 组件。")
+            }
+            let ipa = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LiveContainer-SideStore-\(UUID().uuidString).ipa")
+            try FileManager.default.copyItem(at: source, to: ipa)
+            return ipa
+        }
         var request = URLRequest(url: recoveryAssetURL, cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: 30)
         request.setValue("SideInstaller Lite", forHTTPHeaderField: "User-Agent")
