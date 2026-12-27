@@ -278,6 +278,8 @@ impl GrandSlam {
         // Backport nab138/isideload 476ca113 and d5c6e65d without clearing existing ADI state.
         headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Xcode"));
         headers.insert("X-Apple-I-Client-Bundle-Id", HeaderValue::from_static("com.apple.dt.Xcode"));
+        // Match the upstream isideload GrandSlam fallback, without reading hardware identifiers.
+        headers.insert("X-Apple-I-SRL-NO", HeaderValue::from_static("C02000000000"));
         headers.insert("X-Xcode-Version", HeaderValue::from_static("27.0 (27A5218g)"));
         headers.insert(
             "X-Apple-App-Info",
