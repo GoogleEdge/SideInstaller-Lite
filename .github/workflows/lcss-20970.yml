@@ -1,4 +1,4 @@
-name: Lite SS15 profile readback
+name: Lite SS15 backend recovery
 on:
   push:
     branches: [recovery/20970]
@@ -51,6 +51,48 @@ jobs:
           cd ../..
           python3 ../lite/scripts/patch-embedded-adi.py
           python3 ../lite/scripts/patch-profile-receipt.py
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('SideStore/Core/DeviceApi/MinimuxerWrapper.swift')
+          s = p.read_text()
+          old = '    selectedGatewayBackendCache = GatewayBackend(rawValue: raw) ?? .idevice'
+          assert s.count(old) == 1
+          fix = '''    // Recover from an incompatible saved backend before starting Minimuxer.
+              if raw != GatewayBackend.idevice.rawValue {
+                  UserDefaults.standard.minimuxerGatewayBackend = GatewayBackend.idevice.rawValue
+              }
+              selectedGatewayBackendCache = .idevice'''
+          s = s.replace(old, fix)
+          p.write_text(s)
+          ui = Path('SideStore/Views/Settings/Advanced/UserCustomizations/UserCustomizationsView.swift')
+          u = ui.read_text()
+          a = u.index('                // Section 5: MINIMUXER BACKEND')
+          b = u.index('                // Section 6: BACKGROUND SERVICE', a)
+          ui.write_text(u[:a] + '''                Text("Minimuxer · idevice (Recovery)")
+                              .padding(.horizontal, 16)
+          
+          ''' + u[b:])
+          body = s.split('public func syncMinimuxerBackendFromUserDefaults() {',1)[1].split('    let overridePort',1)[0]
+          Path('backend-test.swift').write_text('''enum GatewayBackend: String { case idevice, other }
+          final class UserDefaults {
+              static let standard = UserDefaults()
+              var minimuxerGatewayBackend = ""
+          }
+          var selectedGatewayBackendCache: GatewayBackend = .other
+          func restore() {
+          ''' + body + '''
+          }
+          for value in ["libimobiledevice", "other", "", "idevice"] {
+              UserDefaults.standard.minimuxerGatewayBackend = value
+              selectedGatewayBackendCache = .other
+              restore()
+              precondition(selectedGatewayBackendCache == .idevice && UserDefaults.standard.minimuxerGatewayBackend == "idevice")
+          }
+          print("Backend recovery checks passed")
+          ''')
+          PY
+          swift backend-test.swift
+          rm backend-test.swift
           swift receipt-tests.swift
           rm receipt-tests.swift
           git -C Dependencies/minimuxer diff --stat
@@ -123,7 +165,7 @@ jobs:
         shell: bash
       - uses: actions/upload-artifact@v4
         with:
-          name: LC-SS15-profile
+          name: LC-SS15-backend-recovery
           path: lc/LiveContainer+SideStore.ipa
           if-no-files-found: error
   installer:
@@ -207,7 +249,7 @@ jobs:
           path: lite/build
       - uses: actions/download-artifact@v4
         with:
-          name: LC-SS15-profile
+          name: LC-SS15-backend-recovery
           path: lc
       - working-directory: lite
         run: |
@@ -222,6 +264,6 @@ jobs:
           shasum -a 256 build/SideInstaller-Lite.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: SideInstaller-Lite-SS15-profile-unsigned
+          name: SideInstaller-Lite-SS15-backend-recovery-unsigned
           path: lite/build/SideInstaller-Lite.ipa
           if-no-files-found: error
